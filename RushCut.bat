@@ -1,6 +1,7 @@
 @echo off
-rem Lance RushCut : demarre le serveur local et ouvre le navigateur.
-rem Double-cliquez sur ce fichier (ou sur le raccourci du Bureau).
+rem Lance RushCut : choix du dossier de rushs, serveur local, navigateur.
+rem Double-cliquez sur ce fichier (ou sur l'icone du Bureau).
+rem Astuce : glissez un dossier de rushs sur l'icone pour l'ouvrir directement.
 
 title RushCut
 cd /d "%~dp0engine"
@@ -18,19 +19,18 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 
-rem Le dossier de rushs. Modifiez cette ligne pour pointer ailleurs,
-rem ou glissez un dossier sur ce fichier pour l'ouvrir a la place.
-set "RUSHS=%~1"
-if "%RUSHS%"=="" set "RUSHS=C:\Users\akeys\Desktop\bjbhkj\DCIM\DJI_001"
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
 
 echo.
-echo   RushCut demarre sur http://127.0.0.1:8756
-echo   Dossier : %RUSHS%
-echo.
-echo   Laissez cette fenetre ouverte tant que vous utilisez l'application.
-echo   Fermez-la (ou Ctrl+C) pour arreter.
+echo   RushCut demarre. Laissez cette fenetre ouverte pendant que vous
+echo   utilisez l'application ; fermez-la (ou Ctrl+C) pour arreter.
 echo.
 
-".venv\Scripts\python.exe" -m rushcut.cli app "%RUSHS%"
+if "%~1"=="" (
+  ".venv\Scripts\python.exe" -m rushcut.cli lancer
+) else (
+  ".venv\Scripts\python.exe" -m rushcut.cli lancer "%~1"
+)
 
 if errorlevel 1 pause

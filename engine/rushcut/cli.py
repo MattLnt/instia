@@ -403,6 +403,83 @@ def cmd_app(
     )
 
 
+LAST_FOLDER_FILE = Path.home() / ".rushcut" / "dernier-dossier.txt"
+
+
+def _running_project(port: int) -> str | None:
+    """Le dossier ouvert par une instance déjà lancée sur ce port, sinon None."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/project", timeout=0.8) as r:
+            return str(json.loads(r.read().decode("utf-8")).get("root") or "")
+    except Exception:  # noqa: BLE001 - rien n'écoute, ou pas RushCut
+        return None
+
+
+def _port_free(port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def _pick_folder(initial: Path | None) -> Path | None:
+    """Fenêtre Windows de choix de dossier, ouverte sur le dernier utilisé."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    chosen = filedialog.askdirectory(
+        title="RushCut — choisissez le dossier de rushs",
+        initialdir=str(initial) if initial and initial.is_dir() else str(Path.home()),
+        mustexist=True,
+    )
+    root.destroy()
+    return Path(chosen) if chosen else None
+
+
+@app.command("lancer")
+def cmd_lancer(
+    dossier: Optional[Path] = typer.Argument(
+        None, help="Dossier de rushs (sinon une fenêtre propose le dernier utilisé)."
+    ),
+    port: int = typer.Option(8756, "--port"),
+) -> None:
+    """Lancement depuis l'icône du Bureau : choix du dossier, puis l'application.
+
+    Si RushCut tourne déjà sur ce dossier, on rouvre simplement le navigateur
+    au lieu de lancer une deuxième fois le serveur.
+    """
+    import webbrowser
+
+    last = None
+    if LAST_FOLDER_FILE.is_file():
+        last = Path(LAST_FOLDER_FILE.read_text(encoding="utf-8").strip())
+    if dossier is None:
+        dossier = _pick_folder(last)
+        if dossier is None:
+            console.print("Aucun dossier choisi.")
+            raise typer.Exit()
+    dossier = dossier.resolve()
+    LAST_FOLDER_FILE.parent.mkdir(parents=True, exist_ok=True)
+    LAST_FOLDER_FILE.write_text(str(dossier), encoding="utf-8")
+
+    # Déjà lancé ? On cherche une instance sur ce dossier, sinon un port libre.
+    for p in range(port, port + 10):
+        running = _running_project(p)
+        if running is not None and Path(running).resolve() == dossier:
+            console.print(f"RushCut tourne déjà sur ce dossier : http://127.0.0.1:{p}")
+            webbrowser.open(f"http://127.0.0.1:{p}")
+            return
+        if running is None and _port_free(p):
+            port = p
+            break
+    cmd_app(dossier=dossier, port=port, sans_navigateur=False)
+
+
 @app.command("apercu")
 def cmd_apercu(
     dossier: Path = typer.Argument(...),
