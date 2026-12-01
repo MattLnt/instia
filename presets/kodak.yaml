@@ -1,0 +1,44 @@
+# Kodak — rendu argentique : grain marqué, tons chauds, contraste doux,
+# légère dominante verte dans les ombres.
+
+label: Kodak
+description: rendu argentique, grain marqué, tons chauds, contraste doux, ombres vertes
+
+rythme:
+  beats_par_plan: [2, 2]
+  plan_min_s: 1.4
+  plan_max_s: 2.8
+  transition: cut
+  transition_s: 0.0
+  part_ralentis: 0.25
+  ken_burns: 0.03
+  zoom_punch: 0.0
+
+couleur:
+  exposition: 0.05
+  contraste: 0.05
+  noirs: 0.045
+  blancs: 0.95
+  roll_off: 0.7
+  saturation: 0.92
+  vibrance: 0.05
+  temperature: 0.22
+  teinte: -0.04
+  ombres: {teinte: 150, force: 0.2}      # vert-cyan dans les ombres
+  tons_moyens: {teinte: 35, force: 0.08}
+  hautes_lumieres: {teinte: 48, force: 0.14}
+  hsl:
+    rouge: {teinte: 6, saturation: 0, luminance: 0}
+    orange: {teinte: -3, saturation: 5, luminance: 4}
+    jaune: {teinte: -12, saturation: -5, luminance: 0}
+    vert: {teinte: -15, saturation: -20, luminance: -8}
+    bleu: {teinte: -12, saturation: -18, luminance: -5}
+  courbe: [[0, 0.045], [0.2, 0.18], [0.5, 0.5], [0.85, 0.86], [1, 0.95]]
+  courbe_v: [[0, 0.02], [0.3, 0.31], [1, 1]]
+
+finitions:
+  letterbox: 0
+  grain: 0.55
+  vignette: 0.3
+  halo: 0.12
+  fondu_noir_s: 1.0

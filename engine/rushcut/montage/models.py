@@ -9,8 +9,11 @@ et verifier un montage sans encoder une seule image.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any
+
+from . import presets as _presets
 
 # Formats de sortie proposes par l'ecran de montage.
 FORMATS: dict[str, tuple[int, int]] = {
@@ -23,32 +26,27 @@ FORMATS: dict[str, tuple[int, int]] = {
 # implementee et testee, plutot qu'un catalogue dont la moitie ne marche pas.
 TRANSITIONS = ("cut", "fade", "fadeblack", "wipeleft", "slideup", "zoom")
 
-STYLES = {
-    "dynamique": {
-        "label": "Dynamique",
-        "desc": "coupes rapides sur chaque temps",
-        "clip_min_s": 0.8,
-        "clip_max_s": 2.2,
-        "transition": "cut",
-        "slowmo_share": 0.1,
-    },
-    "cinematique": {
-        "label": "Cinématique",
-        "desc": "plans longs, ralentis, mouvements amples",
-        "clip_min_s": 2.5,
-        "clip_max_s": 5.0,
-        "transition": "fade",
-        "slowmo_share": 0.45,
-    },
-    "recap": {
-        "label": "Récap du voyage",
-        "desc": "chronologique, un titre par journée",
-        "clip_min_s": 1.4,
-        "clip_max_s": 3.0,
-        "transition": "cut",
-        "slowmo_share": 0.2,
-    },
-}
+class _Styles(Mapping):
+    """Les styles, relus depuis les fichiers YAML de `presets/` à chaque accès.
+
+    Un dictionnaire figé obligerait à redémarrer l'application après chaque
+    retouche d'un preset ; relire une dizaine de petits fichiers ne coûte rien.
+    """
+
+    def _all(self) -> dict[str, dict[str, Any]]:
+        return _presets.styles()
+
+    def __getitem__(self, key: str) -> dict[str, Any]:
+        return self._all()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._all())
+
+    def __len__(self) -> int:
+        return len(self._all())
+
+
+STYLES: Mapping[str, dict[str, Any]] = _Styles()
 
 
 @dataclass
@@ -64,6 +62,19 @@ class Clip:
     transition: str = "cut"
     transition_s: float = 0.0
     why: str = ""        # pourquoi ce plan a cette place — affiche en revue
+    # Zoom au fil du plan : 1.0 -> 1.05 = Ken Burns lent. `punch` rend le
+    # zoom sec (atteint en un quart de seconde) pour les temps forts.
+    zoom0: float = 1.0
+    zoom1: float = 1.0
+    punch: bool = False
+    # Cadrage intelligent (voir rushcut.reframe.Framing.to_dict), None = centre.
+    framing: dict[str, Any] | None = None
+    # Ce que l'on sait du rush source, utile au rendu sans relire la base.
+    src_fps: float = 0.0
+    src_w: int = 0
+    src_h: int = 0
+    profile: str = "rec709"   # profil colorimetrique effectif du rush
+    camera_model: str = ""
 
     @property
     def source_duration_s(self) -> float:
@@ -102,6 +113,11 @@ class Edl:
     music_offset_s: float = 0.0
     director: str = "local"      # local | claude
     note: str = ""               # resume du parti pris, affiche a l'ecran
+    # Look et finitions figés au moment du montage : le plan JSON se suffit à
+    # lui-même, et un preset modifié plus tard ne change pas un rendu refait.
+    look: dict[str, Any] = field(default_factory=dict)
+    finish: dict[str, Any] = field(default_factory=dict)
+    place: str = ""              # titre de lieu (« Lisbonne »), vide = aucun
 
     @property
     def overlap_s(self) -> float:
@@ -168,4 +184,10 @@ class Edl:
                     f"plan {i} : transition de {c.transition_s:.2f} s pour un plan "
                     f"de {c.timeline_duration_s:.2f} s"
                 )
+            if not (0.5 <= c.zoom0 <= 3.0 and 0.5 <= c.zoom1 <= 3.0):
+                problems.append(f"plan {i} : zoom hors bornes ({c.zoom0}→{c.zoom1})")
+        lb = float(self.finish.get("letterbox") or 0.0)
+        # La bande d'image d'un letterbox doit tenir dans le cadre.
+        if lb and self.width / lb > self.height + 1:
+            problems.append(f"letterbox {lb} : bande plus haute que le cadre")
         return problems

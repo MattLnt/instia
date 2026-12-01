@@ -31,6 +31,24 @@ _TEN_BIT_PIX_FMTS = {
 _DRONE_MODEL_HINTS = ("mini", "mavic", "air", "avata", "neo", "fpv", "inspire")
 _HANDHELD_MODEL_HINTS = ("pocket", "osmo", "action", "om ")
 
+# Fabricants de smartphones, tels qu'ils apparaissent dans les tags make /
+# com.apple.quicktime.make / com.android.manufacturer.
+_PHONE_MAKERS = (
+    "apple", "iphone", "samsung", "google", "pixel", "xiaomi", "redmi", "huawei",
+    "honor", "oneplus", "oppo", "vivo", "realme", "motorola", "nothing", "fairphone",
+    "sony xperia", "xperia", "asus", "nokia",
+)
+
+# Tags qui nomment l'appareil, du plus precis au plus vague.
+_MODEL_TAGS = (
+    "com.apple.quicktime.model", "com.android.model", "com.dji.model", "model",
+    "com.xiaomi.model",
+)
+_MAKE_TAGS = ("com.apple.quicktime.make", "com.android.manufacturer", "make")
+# Encodeurs logiciels : un fichier reencode ne dit rien de la camera d'origine.
+_SOFTWARE_ENCODERS = ("lavf", "lavc", "handbrake", "x264", "x265", "ffmpeg", "premiere",
+                      "resolve", "capcut", "adobe")
+
 
 @dataclass
 class RushMeta:
@@ -50,6 +68,7 @@ class RushMeta:
     shot_at: str | None
     is_slowmo: bool
     raw: dict[str, Any]
+    camera_model: str = ""
 
 
 def _fraction(value: str | None) -> float:
@@ -98,8 +117,9 @@ def _bit_depth(stream: dict[str, Any]) -> int:
 def _color_profile(stream: dict[str, Any]) -> str:
     """Profil deductible des seules metadonnees.
 
-    Retourne "hlg", "pq", "rec709" ou "inconnu". Un eventuel "log" est pose
-    plus tard par l'analyse d'image, qui seule peut le voir.
+    Retourne "hlg", "pq", "rec709" ou "inconnu". Un eventuel "dlog" / "dlog_m"
+    est pose plus tard par l'analyse d'image (rushcut.color.detect_profile),
+    qui seule peut le voir.
     """
     transfer = (stream.get("color_transfer") or "").lower()
     if transfer in ("arib-std-b67", "arib_std_b67"):
@@ -111,13 +131,59 @@ def _color_profile(stream: dict[str, Any]) -> str:
     return "inconnu"
 
 
+def _tag(tags: dict[str, Any], names: tuple[str, ...]) -> str:
+    low = {str(k).lower(): v for k, v in tags.items()}
+    for n in names:
+        v = low.get(n)
+        if v and str(v).strip():
+            return str(v).strip()
+    return ""
+
+
+def _camera_model(fmt_tags: dict[str, Any], stream_tags: dict[str, Any]) -> str:
+    """Modele de camera lisible : "DJI OsmoPocket4", "iPhone 15 Pro", "Pixel 8"...
+
+    DJI l'ecrit dans le tag `encoder` du conteneur ; Apple dans
+    `com.apple.quicktime.model` ; Android dans `com.android.model`. Le modele
+    sert a choisir la bonne LUT constructeur : c'est pourquoi on le garde tel
+    quel plutot que de le reduire a une categorie.
+    """
+    model = _tag(fmt_tags, _MODEL_TAGS) or _tag(stream_tags, _MODEL_TAGS)
+    make = _tag(fmt_tags, _MAKE_TAGS) or _tag(stream_tags, _MAKE_TAGS)
+    if not model:
+        enc = _tag(fmt_tags, ("encoder",)) or _tag(stream_tags, ("encoder",))
+        if enc and not any(s in enc.lower() for s in _SOFTWARE_ENCODERS):
+            model = enc
+    if model and make and make.lower() not in model.lower():
+        # « samsung » + « SM-S918B » → « samsung SM-S918B » ; mais « Apple » +
+        # « iPhone 15 Pro » reste « iPhone 15 Pro » (le nom suffit).
+        if make.lower() != "apple":
+            model = f"{make} {model}"
+    return model or make
+
+
+def _is_phone(fmt_tags: dict[str, Any], stream_tags: dict[str, Any], model: str) -> bool:
+    keys = " ".join(str(k).lower() for d in (fmt_tags, stream_tags) for k in d)
+    if "com.apple.quicktime" in keys or "com.android" in keys:
+        return True
+    blob = " ".join(
+        [model.lower(), _tag(fmt_tags, _MAKE_TAGS).lower(), _tag(stream_tags, _MAKE_TAGS).lower()]
+    )
+    return any(m in blob for m in _PHONE_MAKERS)
+
+
 def _camera(fmt_tags: dict[str, Any], stream_tags: dict[str, Any], filename: str) -> str:
-    """Classe la source en DRONE / OSMO / AUTRE.
+    """Classe la source en DRONE / OSMO / PHONE / AUTRE.
 
     Le tri en a besoin pour equilibrer le montage (ne pas enchainer deux plans
     drone) et pour les seuils de stabilite, un drone etant par nature plus
     stable qu'une camera tenue a la main.
+
+    Le telephone est teste en premier : « iPhone 13 mini » contient « mini »,
+    et le prendre pour un drone fausserait tout le reste.
     """
+    if _is_phone(fmt_tags, stream_tags, _camera_model(fmt_tags, stream_tags)):
+        return "PHONE"
     blob = " ".join(
         str(v).lower()
         for d in (fmt_tags, stream_tags)
@@ -208,6 +274,7 @@ def read_meta(path: Path, *, slowmo_fps_threshold: float = 45.0) -> RushMeta:
         shot_at=_shot_at(fmt_tags, path.name, mtime),
         is_slowmo=fps >= slowmo_fps_threshold,
         raw=raw,
+        camera_model=_camera_model(fmt_tags, stream_tags),
     )
 
 

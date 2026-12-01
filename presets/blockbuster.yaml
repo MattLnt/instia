@@ -1,0 +1,41 @@
+# Blockbuster — teal & orange, contraste fort, cuts sur chaque temps,
+# zooms punchy sur les temps forts.
+
+label: Blockbuster
+description: teal & orange, contraste fort, cuts rapides, zooms punchy sur les temps forts
+
+rythme:
+  beats_par_plan: [1, 2]
+  plan_min_s: 0.7
+  plan_max_s: 1.6
+  transition: cut
+  transition_s: 0.0
+  part_ralentis: 0.15
+  ken_burns: 0.0
+  zoom_punch: 0.1             # zoom sec de 10 % sur les temps forts
+
+couleur:
+  exposition: 0.0
+  contraste: 0.32
+  noirs: 0.0
+  blancs: 1.0
+  roll_off: 0.45
+  saturation: 1.05
+  vibrance: 0.15
+  temperature: 0.05
+  teal_orange: 0.55
+  ombres: {teinte: 195, force: 0.18}
+  hautes_lumieres: {teinte: 32, force: 0.12}
+  hsl:
+    orange: {teinte: -4, saturation: 10, luminance: 6}
+    vert: {teinte: 30, saturation: -35, luminance: -10}
+    aqua: {teinte: 0, saturation: 10, luminance: -5}
+    bleu: {teinte: -10, saturation: 5, luminance: -10}
+  courbe: [[0, 0], [0.2, 0.15], [0.5, 0.51], [0.8, 0.85], [1, 1]]
+
+finitions:
+  letterbox: 0
+  grain: 0.1
+  vignette: 0.25
+  halo: 0.0
+  fondu_noir_s: 0.6

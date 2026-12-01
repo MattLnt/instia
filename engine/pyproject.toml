@@ -5,11 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rushcut"
 version = "0.1.0"
-description = "Moteur de tri et de decoupe automatique des rushs video"
+description = "Tri, montage et étalonnage automatiques de reels voyage"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",
     "opencv-python-headless>=4.10",
+    "librosa>=0.10",
+    "PyYAML>=6.0",
     "typer>=0.12",
     "rich>=13.7",
     "fastapi>=0.115",

@@ -60,7 +60,7 @@ def scan(db: Db, *, progress: Progress = _noop) -> int:
             existing = db.conn.execute(
                 "SELECT id, status FROM rushes WHERE content_key=?", (key,)
             ).fetchone()
-            db.upsert_rush(
+            cols = dict(
                 rel_path=str(path.relative_to(root)),
                 filename=path.name,
                 content_key=key,
@@ -77,6 +77,7 @@ def scan(db: Db, *, progress: Progress = _noop) -> int:
                 rotation=meta.rotation,
                 has_audio=int(meta.has_audio),
                 camera=meta.camera,
+                camera_model=meta.camera_model,
                 shot_at=meta.shot_at,
                 is_slowmo=int(meta.is_slowmo),
                 probe_json=json.dumps(meta.raw, ensure_ascii=False),
@@ -84,6 +85,12 @@ def scan(db: Db, *, progress: Progress = _noop) -> int:
                 # fichiers repassent en attente.
                 status=(existing["status"] if existing else "pending"),
             )
+            if existing and existing["status"] == "analyzed":
+                # Le profil d'un rush analyse vient de l'image (D-Log
+                # detecte), pas des metadonnees : une reindexation ne doit pas
+                # le ramener a « rec709 ».
+                cols.pop("color_profile")
+            db.upsert_rush(**cols)
             done += 1
         except Exception as exc:  # noqa: BLE001 - un fichier illisible ne doit pas tout arreter
             errors += 1
@@ -162,6 +169,9 @@ def analyze(
                 error=None,
                 analyzed_at=datetime.now().isoformat(timespec="seconds"),
                 color_profile=result.color_profile,
+                color_confidence=result.color_confidence,
+                color_reasons=json.dumps(result.color_reasons, ensure_ascii=False),
+                camera_model=meta.camera_model,
                 thumb_rel=thumb_rel if ok else None,
             )
             done += 1

@@ -1,0 +1,26 @@
+# Cinématique — plans longs, ralentis, mouvements amples, couleurs naturelles.
+
+label: Cinématique
+description: plans longs, ralentis, mouvements amples
+
+rythme:
+  beats_par_plan: [4, 4]
+  plan_min_s: 2.5
+  plan_max_s: 5.0
+  transition: fade
+  transition_s: 0.5
+  part_ralentis: 0.45
+  ken_burns: 0.05
+  zoom_punch: 0.0
+
+couleur:
+  contraste: 0.05
+  roll_off: 0.6
+  vibrance: 0.05
+
+finitions:
+  letterbox: 0
+  grain: 0.1
+  vignette: 0.2
+  halo: 0.0
+  fondu_noir_s: 1.2

@@ -1,20 +1,21 @@
-"""Conversion d'un profil log vers Rec.709.
+"""Conversion d'un profil log vers Rec.709 — facade vers `rushcut.color`.
 
-Les rushs tournes en log sont volontairement plats : il faut les ramener vers
-un rendu normal avant diffusion, sinon la video parait delavee.
+Toute la science couleur vit desormais dans `rushcut.color` (courbe D-Log
+officielle, LUT constructeur DJI, rendu filmique, looks, LUT par plan). Ce
+module garde l'interface historique du rendu :
 
-Deux chemins, dans cet ordre de preference :
+  1. **Votre LUT.** Un `.cube` pose dans `<projet>/.rushcut/luts/` gagne
+     toujours, il est utilise tel quel.
+  2. **Sinon, une LUT D-Log → Rec.709 generee** par `rushcut.color` : la LUT
+     officielle DJI du Pocket 4 si elle est installee (engine/luts/dji), a
+     defaut la formule du whitepaper DJI et un rendu filmique cale sur elle.
 
-  1. **Votre LUT.** Posez un fichier `.cube` dans `<projet>/.rushcut/luts/` et
-     il est utilise tel quel. C'est la bonne solution : le LUT officiel du
-     fabricant est toujours plus juste qu'une approximation.
-  2. **Un LUT genere ici.** A defaut, on fabrique une conversion analytique
-     a partir de la courbe log. C'est une approximation honnete, pas le LUT
-     constructeur : elle redonne du contraste et de la saturation sans
-     pretendre reproduire exactement le rendu DJI.
+Les anciennes constantes D-Log de ce fichier etaient fausses ; la LUT generee
+change donc de nom (`rushcut-dlog-rec709-v2.cube`) pour que les projets
+existants ne reutilisent pas l'ancienne.
 
-Le LUT genere est ecrit sur disque une fois puis reutilise, parce que FFmpeg
-veut un fichier et qu'on ne va pas le recalculer a chaque rendu.
+Pour un etalonnage par plan (profil detecte, correction, look), utiliser
+`rushcut.color.bake_clip_lut`.
 """
 
 from __future__ import annotations
@@ -23,50 +24,37 @@ from pathlib import Path
 
 import numpy as np
 
+from ..color import transfer as _tf
+from ..color.bake import clip_transform
+from ..color.cube import identity_table, write_cube
+from ..color.look import Look
+
 LUT_SIZE = 33  # taille classique d'un .cube ; 33³ = 35 937 entrees
 
-
-# Constantes de la courbe D-Log publiee par DJI (encodage lumiere → code).
-#   lin <= 0.0078 : code = 6.025 * lin + 0.0929
-#   sinon         : code = log10(lin * 0.9892 + 0.0052) * 0.2556 + 0.4555
-_DLOG_CUT_CODE = 6.025 * 0.0078 + 0.0929
-_WHITE = 40.0  # lumiere correspondant au code 1.0, soit le blanc diffus
+GENERATED_NAME = "rushcut-dlog-rec709-v2.cube"
+# Noms de LUT generees par RushCut, a ne jamais prendre pour une LUT utilisateur.
+_GENERATED = {"rushcut-log-rec709.cube", GENERATED_NAME}
+_DEFAULT_CAMERA = "DJI OsmoPocket4"
 
 
 def _log_to_scene_linear(x: np.ndarray) -> np.ndarray:
-    """Code D-Log → lumiere de la scene.
-
-    Le resultat depasse largement 1 dans les hautes lumieres : c'est normal,
-    une scene reelle a bien plus de dynamique qu'un ecran. C'est tout l'interet
-    du log, et c'est ce qu'il ne faut surtout pas ecreter ici.
-    """
-    x = np.clip(x, 0.0, 1.0)
-    return np.where(
-        x <= _DLOG_CUT_CODE,
-        (x - 0.0929) / 6.025,
-        (np.power(10.0, (x - 0.4555) / 0.2556) - 0.0052) / 0.9892,
-    )
-
-
-def _tone_map(lin: np.ndarray) -> np.ndarray:
-    """Compresse la dynamique de la scene vers celle d'un ecran.
-
-    Reinhard etendu : lineaire dans les tons moyens, compression progressive
-    vers le blanc. Un simple ecretage brulerait les ciels, qui sont ce qu'on
-    perd en premier et qu'on ne recupere jamais.
-    """
-    lin = np.maximum(lin, 0.0)
-    return np.clip(lin * (1.0 + lin / (_WHITE**2)) / (1.0 + lin), 0.0, 1.0)
-
-
-def _oetf(x: np.ndarray) -> np.ndarray:
-    """Lumiere → code Rec.709 (approximation par gamma 2.2)."""
-    return np.clip(np.power(np.clip(x, 0.0, 1.0), 1.0 / 2.2), 0.0, 1.0)
+    """Code D-Log → lumiere de la scene (formule officielle DJI)."""
+    return _tf.dlog_decode(np.clip(np.asarray(x, dtype=np.float64), 0.0, 1.0))
 
 
 def _log_to_linear(x: np.ndarray) -> np.ndarray:
     """Alias conserve pour la lisibilite des tests."""
     return _log_to_scene_linear(x)
+
+
+def _tone_map(lin: np.ndarray) -> np.ndarray:
+    """Lumiere de scene → lumiere affichee (rendu filmique de rushcut.color)."""
+    return _tf.filmic_curve(lin)
+
+
+def _oetf(x: np.ndarray) -> np.ndarray:
+    """Lumiere → code Rec.709 (OETF BT.709)."""
+    return np.clip(_tf.bt709_oetf(x), 0.0, 1.0)
 
 
 def _tone_curve(x: np.ndarray) -> np.ndarray:
@@ -76,37 +64,28 @@ def _tone_curve(x: np.ndarray) -> np.ndarray:
 
 def _saturate(rgb: np.ndarray, amount: float) -> np.ndarray:
     """Ressature autour de la luminance Rec.709."""
-    luma = (
-        0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
-    )[..., None]
+    luma = _tf.luma709(rgb)[..., None]
     return np.clip(luma + (rgb - luma) * amount, 0.0, 1.0)
 
 
-def build_cube(path: Path, *, saturation: float = 1.28) -> Path:
-    """Genere un .cube de conversion log → Rec.709."""
-    axis = np.linspace(0.0, 1.0, LUT_SIZE, dtype=np.float64)
-    # Dans un .cube, le canal rouge varie le plus vite.
-    b, g, r = np.meshgrid(axis, axis, axis, indexing="ij")
-    rgb = np.stack([r, g, b], axis=-1)
+def build_cube(path: Path, *, saturation: float = 1.0, camera_model: str = _DEFAULT_CAMERA) -> Path:
+    """Genere un .cube de conversion D-Log → Rec.709.
 
-    out = _oetf(_tone_map(_log_to_scene_linear(rgb)))
-    out = _saturate(out, saturation)
-
-    lines = [
-        "# Conversion log vers Rec.709 generee par RushCut.",
-        "# Approximation : remplacez ce fichier par le LUT officiel de votre",
-        "# camera pour un rendu exact.",
-        f"LUT_3D_SIZE {LUT_SIZE}",
-        "DOMAIN_MIN 0.0 0.0 0.0",
-        "DOMAIN_MAX 1.0 1.0 1.0",
-        "",
-    ]
-    flat = out.reshape(-1, 3)
-    lines.extend(f"{v[0]:.6f} {v[1]:.6f} {v[2]:.6f}" for v in flat)
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return path
+    `saturation` est un supplement creatif applique apres la conversion
+    (1.0 = rendu constructeur). Il valait 1.28 par defaut quand la conversion
+    ignorait le gamut D-Gamut ; ce n'est plus necessaire.
+    """
+    look = Look(saturation=float(saturation)) if saturation != 1.0 else None
+    f = clip_transform(profile="dlog", camera_model=camera_model, look=look)
+    grid = identity_table(LUT_SIZE)
+    table = f(grid.reshape(-1, 3)).reshape(grid.shape)
+    return write_cube(
+        path, table,
+        comments=[
+            "Conversion D-Log vers Rec.709 generee par RushCut.",
+            f"Entree : {f.input.description}",  # type: ignore[attr-defined]
+        ],
+    )
 
 
 def resolve(lut_dir: Path) -> tuple[Path, bool]:
@@ -116,13 +95,11 @@ def resolve(lut_dir: Path) -> tuple[Path, bool]:
     notre, une seule fois.
     """
     lut_dir.mkdir(parents=True, exist_ok=True)
-    user = sorted(
-        p for p in lut_dir.glob("*.cube") if p.name != "rushcut-log-rec709.cube"
-    )
+    user = sorted(p for p in lut_dir.glob("*.cube") if p.name not in _GENERATED)
     if user:
         return user[0], True
 
-    generated = lut_dir / "rushcut-log-rec709.cube"
+    generated = lut_dir / GENERATED_NAME
     if not generated.is_file():
         build_cube(generated)
     return generated, False

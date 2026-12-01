@@ -6,6 +6,85 @@ bruts à un reel 9:16 publiable.
 L'outil est pensé autour d'un principe : **il ne supprime jamais rien**. Il
 classe, explique chaque décision, et laisse tout récupérable en un clic.
 
+## Un reel Instagram en une commande
+
+```powershell
+python reel.py rushes/lisbonne --music musique.mp3 --style moody --duree 20 --titre "Lisbonne"
+python reel.py rushes/lisbonne --music musique.mp3 --style all          # les 4 styles pour comparer
+python reel.py rushes/lisbonne --style golden --dry-run                 # planche contact + plan, sans vidéo
+```
+
+Résultat dans `exports/` :
+
+- `lisbonne_moody_2026-05-02.mp4` — 1080×1920, H.264 High, CRF 18, 30 i/s
+  (25 si les rushs sont en 25/50p), AAC 320k, faststart, balisé BT.709 ;
+- `…_planche.jpg` — un plan par vignette, numéroté, avec son timecode,
+  cadré et étalonné exactement comme dans la vidéo ;
+- `….json` — le plan de montage, pour retoucher sans tout recalculer :
+
+```powershell
+python reel.py remplacer exports/lisbonne_moody_2026-05-02.json 3   # remplace le plan 3
+python reel.py rendu exports/lisbonne_moody_2026-05-02.json         # refait la vidéo après retouche
+```
+
+Ce que fait la commande, dans l'ordre :
+
+1. **Tri** incrémental du dossier (flou, tremblé, mal exposé, doublons écartés).
+2. **Musique** : tempo, temps forts et montée (refrain/drop) ; le reel démarre
+   juste avant la montée. Sans musique : tempo virtuel et export muet.
+3. **Montage** : coupes sur les temps (1, 2 ou 4 temps par plan selon le
+   style), plan d'ouverture accrocheur, plan de fin calme, jamais deux plans du
+   même rush à la suite, vrais ralentis uniquement sur les rushs 50/60/120p,
+   zoom lent (Ken Burns) ou zoom sec sur les temps forts.
+4. **Cadrage 9:16 intelligent** : visages, saillance et mouvement propre du
+   sujet (le mouvement de caméra est compensé), panoramique doux si le sujet
+   se déplace.
+5. **Couleur**, plan par plan, en une seule LUT 3D 10 bits : profil détecté
+   (D-Log, D-Log M, HLG/PQ ou normal) → **LUT officielle DJI** de la caméra →
+   équilibrage exposition / balance des blancs entre plans et caméras → look
+   du style.
+6. **Finitions** : halo, vignette, grain, letterbox, titre de lieu en
+   capitales espacées (Garamond), fondu au noir. Un seul encodage.
+
+### Styles
+
+| Style | Rythme | Couleur | Finitions |
+|---|---|---|---|
+| `moody` | 2–4 temps/plan | désaturé, noirs relevés, froid | letterbox 2.39, grain, vignette |
+| `golden` | 2–4 temps, fondus, ralentis | chaud, hautes lumières douces | halo (bloom) |
+| `kodak` | 2 temps | argentique chaud, ombres vertes | grain marqué |
+| `blockbuster` | 1–2 temps, zooms secs | teal & orange, contraste fort | — |
+
+Les styles sont des fichiers YAML dans `presets/` : dupliquez-en un pour créer
+le vôtre (`python reel.py styles` les liste). Vos **presets Lightroom** (.xmp)
+se convertissent en styles vidéo :
+
+```powershell
+python reel.py presets importer "C:\chemin\vers\mes\presets"
+python reel.py rushes/lisbonne --style lr-golden-hour
+```
+
+Les styles importés restent dans `presets/importes/`, ignoré par git.
+
+### Première installation
+
+```powershell
+winget install Gyan.FFmpeg                       # macOS : brew install ffmpeg
+cd engine
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+cd ..
+python reel.py installer      # LUTs officielles DJI + modèle de détection de visages
+python reel.py demo-test      # faux rushs (mires + bips) pour vérifier la chaîne
+```
+
+### Avec Claude Code
+
+Le fichier `CLAUDE.md` décrit l'outil à Claude Code : on peut lui demander
+« monte rushes/lisbonne en style moody, 20 secondes », « refais avec des plans
+plus calmes » ou « remplace le plan 3 ». La commande `/reel <dossier> [style]
+[durée] [titre]` fait la même chose.
+
 ## État du projet
 
 | Phase | Contenu | État |
@@ -14,11 +93,14 @@ classe, explique chaque décision, et laisse tout récupérable en un clic.
 | 1 | Moteur de tri Python — indexation, découpage en plans, mesures, scores, doublons, proxys | **faite, testée** |
 | 2 | Application locale — serveur FastAPI + interface React : Bibliothèque, Tri auto, Revue | **faite, testée** |
 | 3 | Montage automatique — réalisateur local + Claude, rendu FFmpeg 9:16 | **faite, testée** |
-| 4 | Tags IA (CLIP sur GPU) et recherche par contenu | à faire |
+| 4 | Reel ciné — profils couleur par caméra, LUTs DJI, looks YAML, presets Lightroom, cadrage intelligent, beat, planche contact, retouches JSON | **faite, testée** |
+| 5 | Tags IA (CLIP sur GPU), recherche par contenu, montage narratif | à faire |
 
 ```
 capclaude/
-  engine/     moteur de tri + serveur local (Python)
+  reel.py     point d'entrée court (python reel.py …)
+  presets/    styles YAML (moody, golden, kodak, blockbuster…)
+  engine/     moteur : tri, couleur, cadrage, montage, rendu, serveur local
   ui/         interface (React + Vite)
   reference/  la maquette d'origine
   docs/       architecture

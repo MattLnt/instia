@@ -1,0 +1,26 @@
+# Dynamique — étalonnage naturel, coupes rapides sur chaque temps.
+# Style historique de l'application, sans look marqué.
+
+label: Dynamique
+description: coupes rapides sur chaque temps, couleurs naturelles
+
+rythme:
+  beats_par_plan: [1, 2]
+  plan_min_s: 0.8
+  plan_max_s: 2.2
+  transition: cut
+  transition_s: 0.0
+  part_ralentis: 0.1
+  ken_burns: 0.0
+  zoom_punch: 0.0
+
+couleur:
+  contraste: 0.08
+  vibrance: 0.1
+
+finitions:
+  letterbox: 0
+  grain: 0.0
+  vignette: 0.1
+  halo: 0.0
+  fondu_noir_s: 0.6

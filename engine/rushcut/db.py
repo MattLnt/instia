@@ -42,9 +42,12 @@ CREATE TABLE IF NOT EXISTS rushes (
     pix_fmt       TEXT,
     bit_depth     INTEGER,
     color_profile TEXT,
+    color_confidence TEXT,
+    color_reasons TEXT,
     rotation      INTEGER DEFAULT 0,
     has_audio     INTEGER DEFAULT 0,
     camera        TEXT,
+    camera_model  TEXT,
     shot_at       TEXT,
     day_label     TEXT,
     is_slowmo     INTEGER DEFAULT 0,
@@ -57,7 +60,8 @@ CREATE TABLE IF NOT EXISTS rushes (
     thumb_rel     TEXT,
     -- choix utilisateur (jamais ecrase par une reanalyse)
     user_verdict  TEXT,
-    user_rating   INTEGER
+    user_rating   INTEGER,
+    user_color_profile TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rushes_status ON rushes(status);
 CREATE INDEX IF NOT EXISTS idx_rushes_shot_at ON rushes(shot_at);
@@ -132,6 +136,19 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 """
 
+# Colonnes ajoutees apres la premiere version du schema. `CREATE TABLE IF NOT
+# EXISTS` ne touche pas une table existante : les bases deja creees les
+# recoivent par ALTER TABLE au demarrage (voir Db._migrate).
+_ADDED_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "rushes": (
+        ("camera_model", "TEXT"),
+        ("color_confidence", "TEXT"),
+        ("color_reasons", "TEXT"),
+        # Choix manuel du profil couleur : jamais ecrase par une reanalyse.
+        ("user_color_profile", "TEXT"),
+    ),
+}
+
 
 class Db:
     """Connexion a la base d'un projet, avec les acces dont le moteur a besoin."""
@@ -145,9 +162,21 @@ class Db:
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self._init_meta()
 
     # -- cycle de vie ------------------------------------------------------
+    def _migrate(self) -> None:
+        """Ajoute les colonnes manquantes. Idempotent : sans effet sur une base a jour."""
+        for table, columns in _ADDED_COLUMNS.items():
+            present = {
+                r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            for name, decl in columns:
+                if name not in present:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+        self.conn.commit()
+
     def _init_meta(self) -> None:
         if self.get_meta("schema_version") is None:
             self.set_meta("schema_version", str(SCHEMA_VERSION))

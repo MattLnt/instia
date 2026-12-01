@@ -1,0 +1,41 @@
+# Moody — ambiance documentaire, froide et retenue.
+# Toutes les clés sont facultatives : une clé absente prend sa valeur neutre.
+# Pour créer un style, dupliquez ce fichier sous un autre nom et modifiez-le.
+
+label: Moody
+description: désaturé, noirs relevés, tons froids, letterbox 2.39, rythme lent
+
+rythme:
+  beats_par_plan: [2, 4]      # chaque plan dure 2 à 4 temps de la musique
+  plan_min_s: 1.8             # sans musique : durée mini / maxi d'un plan
+  plan_max_s: 3.6
+  transition: cut             # cut | fade | fadeblack
+  transition_s: 0.0
+  part_ralentis: 0.35         # part des plans 50/60/120p passés en ralenti
+  ken_burns: 0.05             # zoom lent par plan (0 = désactivé, 0.05 = 5 %)
+  zoom_punch: 0.0             # zoom sec sur les temps forts (0 = désactivé)
+
+couleur:
+  exposition: -0.15
+  contraste: -0.12
+  noirs: 0.07                 # noirs relevés, rendu « mat »
+  blancs: 0.93
+  roll_off: 0.6
+  saturation: 0.72
+  vibrance: -0.15
+  temperature: -0.25
+  teinte: -0.03
+  ombres: {teinte: 205, force: 0.22}
+  hautes_lumieres: {teinte: 40, force: 0.06}
+  hsl:
+    orange: {teinte: 0, saturation: -10, luminance: 5}
+    vert: {teinte: 25, saturation: -45, luminance: -10}
+    bleu: {teinte: -8, saturation: -20, luminance: -8}
+  courbe: [[0, 0.06], [0.25, 0.22], [0.5, 0.48], [0.8, 0.79], [1, 0.93]]
+
+finitions:
+  letterbox: 2.39             # 0 = plein cadre ; 2.39 = bandes noires cinéma
+  grain: 0.25
+  vignette: 0.35
+  halo: 0.0
+  fondu_noir_s: 1.2

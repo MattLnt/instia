@@ -643,7 +643,7 @@ def create_app(root: Path) -> FastAPI:
 
         def job(db: Db, progress) -> None:
             progress(f"{len(edl.clips)} plans", 0, 1)
-            result = montage_service.render_edl(db, edl)
+            result = montage_service.render_edl(db, edl, progress=progress)
             if not result.ok:
                 raise RuntimeError(result.error or "le rendu a échoué")
             state.last_render = result.path

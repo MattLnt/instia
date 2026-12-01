@@ -1,0 +1,41 @@
+# Golden — golden hour rêveuse : chaud, hautes lumières douces, léger halo.
+
+label: Golden
+description: golden hour dreamy, chaud, hautes lumières douces, halo, ralentis, fondus
+
+rythme:
+  beats_par_plan: [2, 4]
+  plan_min_s: 2.0
+  plan_max_s: 4.0
+  transition: fade
+  transition_s: 0.45
+  part_ralentis: 0.6          # les ralentis sont privilégiés
+  ken_burns: 0.06
+  zoom_punch: 0.0
+
+couleur:
+  exposition: 0.1
+  contraste: -0.08
+  noirs: 0.035
+  blancs: 0.97
+  roll_off: 0.85              # hautes lumières très douces
+  saturation: 1.02
+  vibrance: 0.12
+  temperature: 0.35
+  teinte: 0.04
+  ombres: {teinte: 25, force: 0.12}
+  tons_moyens: {teinte: 38, force: 0.12}
+  hautes_lumieres: {teinte: 45, force: 0.2}
+  hsl:
+    orange: {teinte: 4, saturation: 8, luminance: 8}
+    jaune: {teinte: -10, saturation: 5, luminance: 5}
+    vert: {teinte: -20, saturation: -25, luminance: 0}
+    bleu: {teinte: -10, saturation: -15, luminance: 0}
+  courbe: [[0, 0.035], [0.3, 0.29], [0.6, 0.63], [1, 0.97]]
+
+finitions:
+  letterbox: 0
+  grain: 0.12
+  vignette: 0.2
+  halo: 0.35                  # bloom sur les hautes lumières
+  fondu_noir_s: 1.4

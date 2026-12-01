@@ -521,6 +521,263 @@ def _print_summary(db, result: dict[str, int]) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Reel Instagram en une commande
+
+
+def _reel_progress():
+    """Barre de progression partagée par les commandes de montage."""
+    bar = _progress_bar()
+    task = bar.add_task("démarrage", total=1)
+
+    def on_progress(label: str, done: int, total: int) -> None:
+        bar.update(task, description=label[:46], completed=done, total=max(total, 1))
+
+    return bar, on_progress
+
+
+def _print_outputs(outputs) -> None:
+    for o in outputs:
+        lines = [
+            f"[bold]{o.style}[/bold] — {len(o.edl.clips)} plans, {o.edl.duration_s:.1f} s",
+            f"  {o.edl.note}",
+            f"  planche contact : [cyan]{o.contact_sheet}[/cyan]",
+            f"  plan de montage : [cyan]{o.plan_json}[/cyan]",
+        ]
+        if o.video:
+            lines.append(f"  vidéo : [green]{o.video}[/green]")
+        elif o.render is None:
+            lines.append("  vidéo : [dim]non rendue (--dry-run)[/dim]")
+        else:
+            lines.append("  vidéo : [red]échec du rendu[/red]")
+        for w in o.warnings[:6]:
+            lines.append(f"  [yellow]! {w}[/yellow]")
+        console.print("\n".join(lines))
+        table = Table(show_header=True, header_style="bold", box=None, padding=(0, 1))
+        for col in ("#", "durée", "source", "pourquoi"):
+            table.add_column(col)
+        for i, c in enumerate(o.edl.clips, 1):
+            table.add_row(str(i), f"{c.timeline_duration_s:.2f} s",
+                          Path(c.source).name, c.why[:70])
+        console.print(table)
+
+
+@app.command("reel")
+def cmd_reel(
+    dossier: Path = typer.Argument(..., help="Dossier contenant les rushs."),
+    musique: Optional[Path] = typer.Option(
+        None, "--music", "--musique", "-m", help="Fichier audio (mp3, wav, m4a…)."
+    ),
+    style: str = typer.Option(
+        "moody", "--style", "-s",
+        help="moody | golden | kodak | blockbuster | all — ou tout preset de presets/.",
+    ),
+    duree: float = typer.Option(15.0, "--duree", "-d", help="Durée du reel (7 à 60 s)."),
+    titre: str = typer.Option("", "--titre", "-t", help="Titre de lieu (ex. « Lisbonne »)."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Planche contact + plan de montage seulement, sans vidéo."
+    ),
+    best: bool = typer.Option(False, "--best", help="Encodage x264 « slow » (plus long, plus fin)."),
+    sortie: Path = typer.Option(Path("exports"), "--sortie", "-o", help="Dossier des exports."),
+    letterbox: Optional[float] = typer.Option(
+        None, "--letterbox", help="Forcer un ratio de bandes (2.39) ou 0 pour aucune."
+    ),
+    sans_kenburns: bool = typer.Option(False, "--sans-zoom", help="Pas de zoom lent / zoom sec."),
+    calme: bool = typer.Option(False, "--calme", help="Privilégier les plans calmes."),
+    energique: bool = typer.Option(False, "--energique", help="Privilégier les plans qui bougent."),
+    graine: int = typer.Option(0, "--graine", help="Change les arbitrages à qualité égale."),
+) -> None:
+    """Monte un reel 9:16 prêt pour Instagram, calé sur la musique."""
+    from .montage.reel import ReelRequest, run_reel
+
+    req = ReelRequest(
+        folder=dossier, music=musique, style=style, duration_s=duree, title=titre,
+        dry_run=dry_run, quality="best" if best else "rapide", out_dir=sortie.resolve(),
+        seed=graine, kenburns=not sans_kenburns, letterbox=letterbox,
+        energy=-1.0 if calme else (1.0 if energique else 0.0),
+    )
+    console.print(Panel(
+        f"[bold]{dossier}[/bold]\nstyle [cyan]{style}[/cyan] · {duree:g} s · "
+        f"musique : {musique.name if musique else 'aucune (tempo virtuel, sans son)'}"
+        + (" · [yellow]dry-run[/yellow]" if dry_run else ""),
+        title="RushCut — reel", border_style="cyan",
+    ))
+    try:
+        bar, on_progress = _reel_progress()
+        with bar:
+            outputs = run_reel(req, progress=on_progress)
+    except (FfmpegMissing, FileNotFoundError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
+    _print_outputs(outputs)
+    if not all(o.ok for o in outputs):
+        raise typer.Exit(code=1)
+
+
+@app.command("rendu")
+def cmd_rendu(
+    plan: Path = typer.Argument(..., help="Plan de montage JSON (à côté de l'export)."),
+    best: bool = typer.Option(False, "--best", help="Encodage x264 « slow »."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Planche contact seulement."),
+) -> None:
+    """Refait la vidéo depuis un plan de montage JSON, éventuellement retouché."""
+    from .montage.reel import rerender
+
+    try:
+        bar, on_progress = _reel_progress()
+        with bar:
+            out = rerender(plan, quality="best" if best else "rapide", dry_run=dry_run,
+                           progress=on_progress)
+    except (FileNotFoundError, ValueError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
+    _print_outputs([out])
+
+
+@app.command("remplacer")
+def cmd_remplacer(
+    plan: Path = typer.Argument(..., help="Plan de montage JSON."),
+    numero: int = typer.Argument(..., help="Numéro du plan à remplacer (1 = premier)."),
+    segment: Optional[int] = typer.Option(None, "--segment", help="segment_id imposé."),
+    rendre: bool = typer.Option(True, "--rendre/--sans-rendu", help="Refaire la vidéo."),
+) -> None:
+    """Remplace un plan par la meilleure alternative compatible (même durée)."""
+    from .montage.reel import replace_clip, rerender
+
+    try:
+        new = replace_clip(plan, numero, segment_id=segment)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
+    console.print(f"plan {numero} → [cyan]{Path(new.source).name}[/cyan] "
+                  f"({new.start_s:.2f}–{new.end_s:.2f} s)")
+    if rendre:
+        bar, on_progress = _reel_progress()
+        with bar:
+            out = rerender(plan, progress=on_progress)
+        _print_outputs([out])
+
+
+@app.command("styles")
+def cmd_styles() -> None:
+    """Liste les styles (presets YAML) disponibles."""
+    from .montage.presets import load_presets
+
+    table = Table(title="Styles disponibles", header_style="bold")
+    for col in ("nom", "description", "temps/plan", "finitions", "fichier"):
+        table.add_column(col)
+    for name, p in sorted(load_presets().items()):
+        r, f = p["rythme"], p["finitions"]
+        fin = ", ".join(
+            f"{k} {v:g}" for k, v in f.items() if k != "fondu_noir_s" and v
+        ) or "—"
+        table.add_row(name, p["description"], "–".join(map(str, r["beats_par_plan"])),
+                      fin, Path(p["source"]).name if p["source"] != "intégré" else "intégré")
+    console.print(table)
+
+
+presets_app = typer.Typer(help="Gestion des presets de style.", no_args_is_help=True)
+app.add_typer(presets_app, name="presets")
+
+
+@presets_app.command("importer")
+def cmd_presets_importer(
+    source: Path = typer.Argument(..., help="Un fichier .xmp Lightroom, ou un dossier."),
+    base: str = typer.Option(
+        "cinematique", "--rythme", help="Preset dont on reprend le rythme et les finitions."
+    ),
+) -> None:
+    """Convertit des presets Lightroom (.xmp) en styles RushCut (presets/importes/).
+
+    La conversion est approchée : Lightroom travaille sur des photos RAW avec
+    des réglages locaux ; on en reproduit l'esprit (courbes, couleurs, grain)
+    dans une LUT vidéo. Les fichiers produits restent sur votre machine.
+    """
+    import yaml
+
+    from .color import look_from_xmp
+    from .montage.presets import REPO_PRESETS, get_preset
+
+    files = sorted(source.rglob("*.xmp")) if source.is_dir() else [source]
+    if not files:
+        console.print("[red]aucun fichier .xmp trouvé[/red]")
+        raise typer.Exit(code=2)
+    model = get_preset(base)
+    dest = REPO_PRESETS / "importes"
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        try:
+            look = look_from_xmp(f)
+        except Exception as exc:  # noqa: BLE001
+            console.print(f"[yellow]{f.name} ignoré : {exc}[/yellow]")
+            continue
+        finish = dict(model["finitions"])
+        for k, v in (look.pop("_finitions", None) or {}).items():
+            finish[k] = float(v)
+        from .montage.reel import slug
+
+        name = "lr-" + slug(f.stem)
+        payload = {
+            "label": f"LR · {f.stem}",
+            "description": f"importé de Lightroom ({f.parent.name})",
+            "rythme": model["rythme"],
+            "couleur": look,
+            "finitions": finish,
+        }
+        (dest / f"{name}.yaml").write_text(
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8"
+        )
+        console.print(f"[green]✓[/green] {f.name} → [cyan]{name}[/cyan]")
+    console.print(f"Styles écrits dans {dest} — utilisez-les avec [bold]--style lr-…[/bold]")
+
+
+@app.command("installer")
+def cmd_installer() -> None:
+    """Télécharge les LUTs officielles DJI et le modèle de détection de visages."""
+    import urllib.request
+
+    from .montage.prepare import OFFICIAL_LUTS
+
+    try:
+        from .color import download_official_luts
+
+        got = download_official_luts(OFFICIAL_LUTS)
+        console.print(f"[green]✓[/green] LUTs DJI : {OFFICIAL_LUTS} ({got if got else 'ok'})")
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]LUTs DJI : {exc}[/red]")
+
+    models = Path.home() / ".rushcut" / "models"
+    models.mkdir(parents=True, exist_ok=True)
+    target = models / "face_detection_yunet_2023mar.onnx"
+    if target.is_file():
+        console.print(f"[green]✓[/green] modèle de visages déjà présent : {target}")
+        return
+    url = ("https://github.com/opencv/opencv_zoo/raw/main/models/"
+           "face_detection_yunet/face_detection_yunet_2023mar.onnx")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            target.write_bytes(r.read())
+        console.print(f"[green]✓[/green] modèle de visages : {target}")
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]modèle de visages : {exc}[/red]")
+
+
+@app.command("demo-test")
+def cmd_demo_test(
+    dossier: Path = typer.Argument(Path("rushes/demo-test"), help="Où créer les faux rushs."),
+) -> None:
+    """Fabrique des rushs synthétiques (mires + bips sur le beat) pour tester."""
+    from .testmedia import make_project
+
+    make_project(dossier)
+    console.print(
+        f"[green]✓[/green] rushs de test dans [cyan]{dossier}[/cyan]\n"
+        f"  essai : rushcut reel \"{dossier}\" --music \"{dossier / 'musique-test.mp3'}\" "
+        f"--style all --duree 15 --titre \"Test\""
+    )
+
+
 def main() -> None:
     app()
 

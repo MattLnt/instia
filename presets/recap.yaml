@@ -1,0 +1,27 @@
+# Récap du voyage — chronologique, couleurs naturelles.
+
+label: Récap du voyage
+description: chronologique, couleurs naturelles
+
+chronologique: true
+
+rythme:
+  beats_par_plan: [2, 2]
+  plan_min_s: 1.4
+  plan_max_s: 3.0
+  transition: cut
+  transition_s: 0.0
+  part_ralentis: 0.2
+  ken_burns: 0.03
+  zoom_punch: 0.0
+
+couleur:
+  contraste: 0.05
+  vibrance: 0.08
+
+finitions:
+  letterbox: 0
+  grain: 0.0
+  vignette: 0.12
+  halo: 0.0
+  fondu_noir_s: 1.0

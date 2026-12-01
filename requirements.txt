@@ -1,0 +1,18 @@
+# RushCut — dépendances Python (3.11+). FFmpeg/ffprobe s'installent à part :
+#   Windows : winget install Gyan.FFmpeg
+#   macOS   : brew install ffmpeg
+#   Linux   : sudo apt install ffmpeg
+#
+# Installation conseillée (environnement isolé du moteur) :
+#   cd engine
+#   python -m venv .venv
+#   .venv\Scripts\python.exe -m pip install -e ".[dev]"     (Windows)
+#   .venv/bin/python -m pip install -e ".[dev]"             (macOS / Linux)
+numpy>=1.26
+opencv-python-headless>=4.10
+librosa>=0.10
+PyYAML>=6.0
+typer>=0.12
+rich>=13.7
+fastapi>=0.115
+uvicorn[standard]>=0.30

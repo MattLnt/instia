@@ -47,6 +47,10 @@ class FrameMetrics:
     edge_spread: list[float] = field(default_factory=list)
     colorfulness: list[float] = field(default_factory=list)
     hashes: list[np.ndarray] = field(default_factory=list)  # 32x32 gris, pour le phash
+    # Pour la detection de profil (voir rushcut.color.profiles), en niveaux 8 bits :
+    luma_low: list[float] = field(default_factory=list)   # percentile 0,5 % de luma
+    rgb_peak: list[float] = field(default_factory=list)   # percentile 99,9 % du max RGB
+    peak_pile: list[float] = field(default_factory=list)  # part de pixels a moins de 3 niveaux du pic
 
     def __len__(self) -> int:
         return len(self.sharpness)
@@ -109,8 +113,10 @@ class Analysis:
     shots: list[ShotWindow]
     n_frames: int
     is_log: bool
-    color_profile: str
+    color_profile: str          # "rec709" | "dlog" | "dlog_m" | "hlg" | "pq"
     thumb_at_s: float
+    color_confidence: str = "basse"
+    color_reasons: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +212,13 @@ def collect_metrics(path: Path, settings: Settings) -> FrameMetrics:
         m.edge_spread.append(_edge_spread(gray))
         m.colorfulness.append(_colorfulness(rgb))
         m.hashes.append(cv2.resize(gray, (32, 32), interpolation=cv2.INTER_AREA))
+        # Plafond des hautes lumieres : en D-Log le capteur sature vers
+        # 215/255, et les pixels satures s'empilent juste sous ce plafond.
+        chan_max = rgb.max(axis=2)
+        peak = float(np.percentile(chan_max, 99.9))
+        m.luma_low.append(float(np.percentile(gray, 0.5)))
+        m.rgb_peak.append(peak)
+        m.peak_pile.append(float(np.count_nonzero(chan_max >= peak - 3.0)) / n)
 
         if prev_hsv is None:
             m.content_delta.append(0.0)
@@ -471,30 +484,32 @@ def _aggregate(
     )
 
 
-def detect_log_profile(m: FrameMetrics) -> bool:
-    """Un profil log se reconnait a son histogramme, pas a ses metadonnees.
+def detect_log_profile(m: FrameMetrics, meta: RushMeta | None = None) -> bool:
+    """Alias retrocompatible : le rush est-il en log ?
 
-    Signature : noirs leves (jamais de vrai noir), hautes lumieres ecretees
-    bien avant le blanc, et saturation tres basse. On exige les trois pour
-    eviter de prendre une scene brumeuse pour du log.
+    Avec les metadonnees, delegue a `rushcut.color.detect_profile` (regles
+    completes : 8 bits, camera DJI, plafond des hautes lumieres). Sans elles,
+    juge sur l'histogramme seul — noirs leves, contraste plat, saturation
+    basse, pas de blancs brules, et plafond sous 225/255 si mesure.
     """
-    if len(m) < 4:
-        return False
-    lifted_blacks = float(np.median(m.clip_low)) < 0.0004
-    flat_contrast = float(np.median(m.luma_std)) < 46.0
-    low_saturation = float(np.median(m.sat_mean)) < 62.0
-    no_highlights = float(np.median(m.clip_high)) < 0.0025
-    return lifted_blacks and flat_contrast and low_saturation and no_highlights
+    from .color.profiles import detect_profile, legacy_log_signature
+
+    if meta is not None:
+        return detect_profile(meta, m).is_log
+    return legacy_log_signature(m)
 
 
 def analyze_rush(path: Path, meta: RushMeta, settings: Settings) -> Analysis:
     """Analyse complete d'un rush : plans, mesures, profil colorimetrique."""
+    from .color.profiles import detect_profile
+
     m = collect_metrics(path, settings)
     if len(m) == 0:
         raise RuntimeError(f"aucune image decodable dans {path.name}")
 
-    is_log = detect_log_profile(m)
-    color_profile = "log" if is_log else meta.color_profile
+    guess = detect_profile(meta, m)
+    is_log = guess.is_log
+    color_profile = guess.profile
 
     cuts = detect_cuts(m, settings)
     bounds = list(zip(cuts, cuts[1:] + [len(m)]))
@@ -531,6 +546,8 @@ def analyze_rush(path: Path, meta: RushMeta, settings: Settings) -> Analysis:
         is_log=is_log,
         color_profile=color_profile,
         thumb_at_s=thumb_at,
+        color_confidence=guess.confidence,
+        color_reasons=list(guess.reasons),
     )
 
 
