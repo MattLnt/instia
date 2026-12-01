@@ -1,0 +1,21 @@
+engine/.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.rushcut/
+.pytest_cache/
+
+# Rushes, musiques et rendus : jamais dans le dépôt
+rushes/
+exports/
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.mp3
+*.wav
+
+# LUTs constructeur (téléchargées par `rushcut luts`) et presets achetés convertis
+engine/luts/dji/
+presets/importes/
+*.xmp
