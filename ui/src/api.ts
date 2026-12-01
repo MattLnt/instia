@@ -132,8 +132,32 @@ export type Job = {
   finished: boolean;
 };
 
+export type RecentProject = {
+  path: string;
+  name: string;
+  exists: boolean;
+  opened: number | null;
+  videos: number;
+  sizeBytes: number;
+  analyzed: boolean;
+  cover: string | null;
+};
+
+export type ImportSource = {
+  path: string;
+  label: string;
+  videos: number;
+  sizeBytes: number;
+};
+
+/** Erreur « aucun projet ouvert » : l'interface affiche alors l'accueil. */
+export class NoProjectError extends Error {}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
+  if (res.status === 409 && url === "/api/project") {
+    throw new NoProjectError("aucun projet ouvert");
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -155,6 +179,19 @@ const post = (url: string, body?: unknown) =>
 
 export const api = {
   project: () => req<Project>("/api/project"),
+  projects: () =>
+    req<{ current: string | null; recents: RecentProject[]; library: string }>(
+      "/api/projects",
+    ),
+  importSources: () => req<ImportSource[]>("/api/projects/sources"),
+  openProject: (path: string) => post("/api/projects/open", { path }),
+  closeProject: () => post("/api/projects/close"),
+  forgetProject: (path: string) => post("/api/projects/forget", { path }),
+  pickFolder: (title: string, initial?: string) =>
+    post("/api/dialog/folder", { title, initial }) as Promise<{ path: string | null }>,
+  importProject: (body: { sources: string[]; name: string }) =>
+    post("/api/projects/import", body) as Promise<{ dest: string }>,
+  projectCoverUrl: (path: string) => `/api/projects/cover?path=${encodeURIComponent(path)}`,
   rushes: () => req<Rush[]>("/api/rushes"),
   rush: (id: number) => req<RushDetail>(`/api/rushes/${id}`),
   shots: () => req<Shot[]>("/api/shots"),

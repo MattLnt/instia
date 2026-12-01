@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, fmtBytes, type Job, type Project } from "./api";
+import { api, fmtBytes, NoProjectError, type Job, type Project } from "./api";
 import { Logo } from "./components/Icons";
+import { Home } from "./screens/Home";
 import { Library } from "./screens/Library";
 import { Montage } from "./screens/Montage";
 import { Review } from "./screens/Review";
 import { Sort } from "./screens/Sort";
 import { C, MONO, S } from "./theme";
 
-type Tab = "biblio" | "tri" | "revue" | "montage";
+type Tab = "accueil" | "biblio" | "tri" | "revue" | "montage";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "biblio", label: "Bibliothèque" },
@@ -18,7 +19,7 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>("biblio");
+  const [tab, setTab] = useState<Tab>("accueil");
   const [project, setProject] = useState<Project | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,10 +30,19 @@ export default function App() {
 
   const reload = useCallback(async () => {
     try {
-      setProject(await api.project());
+      const p = await api.project();
+      setProject(p);
       setError(null);
+      // Un projet vient d'être ouvert (ou importé) depuis l'accueil.
+      setTab((t) => (t === "accueil" ? "biblio" : t));
     } catch (e) {
-      setError((e as Error).message);
+      if (e instanceof NoProjectError) {
+        setProject(null);
+        setTab("accueil");
+        setError(null);
+      } else {
+        setError((e as Error).message);
+      }
     }
   }, []);
 
@@ -100,8 +110,24 @@ export default function App() {
             RushCut
           </span>
         </div>
-        <div style={S.divider} />
+        <button
+          type="button"
+          onClick={async () => {
+            setTab("accueil");
+            try {
+              await api.closeProject();
+            } catch {
+              /* un traitement tourne : on garde le projet, l'accueil s'affiche quand même */
+            }
+            setProject(null);
+          }}
+          style={{ ...S.button, height: 30 }}
+        >
+          Projets
+        </button>
+        {project && <div style={S.divider} />}
 
+        {project && (
         <div style={{ display: "flex", flexDirection: "column" }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>
             {project?.name ?? "…"}
@@ -114,8 +140,10 @@ export default function App() {
               : "chargement…"}
           </span>
         </div>
+        )}
 
-        <div style={S.divider} />
+        {project && <div style={S.divider} />}
+        {project && (
         <div style={{ display: "flex", gap: 4 }}>
           {TABS.map((t) => {
             const on = tab === t.key;
@@ -143,6 +171,7 @@ export default function App() {
             );
           })}
         </div>
+        )}
 
         <div style={S.grow} />
 
@@ -212,16 +241,25 @@ export default function App() {
       )}
 
       <div style={{ flexGrow: 1, minHeight: 0, display: "flex" }}>
-        {tab === "biblio" && <Library project={project} version={version} />}
-        {tab === "tri" && (
+        {(tab === "accueil" || !project) && (
+          <Home
+            job={job}
+            onOpened={() => {
+              setTab("biblio");
+              setVersion((v) => v + 1);
+            }}
+          />
+        )}
+        {project && tab === "biblio" && <Library project={project} version={version} />}
+        {project && tab === "tri" && (
           <Sort
             project={project}
             job={job}
             onChanged={() => setVersion((v) => v + 1)}
           />
         )}
-        {tab === "montage" && <Montage job={job} />}
-        {tab === "revue" && (
+        {project && tab === "montage" && <Montage job={job} />}
+        {project && tab === "revue" && (
           <Review
             project={project}
             version={version}

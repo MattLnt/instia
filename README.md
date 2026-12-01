@@ -6,6 +6,20 @@ bruts à un reel 9:16 publiable.
 L'outil est pensé autour d'un principe : **il ne supprime jamais rien**. Il
 classe, explique chaque décision, et laisse tout récupérable en un clic.
 
+## L'application
+
+Double-cliquez sur l'icône **RushCut** (Bureau ou menu Démarrer) : l'application
+s'ouvre dans sa propre fenêtre, sur l'accueil « Vos voyages ».
+
+- **Importer des rushs** — depuis une carte SD ou une caméra branchée (détectée
+  automatiquement) ou un dossier : les vidéos sont copiées dans
+  `Vidéos\RushCut\<nom du voyage>`, puis triées automatiquement.
+- **Ouvrir un dossier** — un dossier de rushs déjà sur le PC, sans copie.
+- **Projets récents** — un clic pour reprendre un voyage.
+
+Fermer la fenêtre arrête RushCut. Rien ne sort de la machine.
+Lancement manuel : `engine\.venv\Scripts\pythonw.exe -m rushcut.cli fenetre`.
+
 ## Un reel Instagram en une commande
 
 ```powershell

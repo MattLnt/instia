@@ -403,6 +403,19 @@ def cmd_app(
     )
 
 
+@app.command("fenetre")
+def cmd_fenetre(
+    dossier: Optional[Path] = typer.Argument(
+        None, help="Projet à ouvrir directement (sinon : l'accueil)."
+    ),
+    port: int = typer.Option(8756, "--port"),
+) -> None:
+    """Ouvre RushCut dans sa propre fenêtre d'application (sans navigateur)."""
+    from .desktop import run
+
+    run(dossier.resolve() if dossier else None, port=port)
+
+
 LAST_FOLDER_FILE = Path.home() / ".rushcut" / "dernier-dossier.txt"
 
 

@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from .config import SEVERITIES, Settings
+from . import projects
 from .db import Db, open_project
 from .ffmpeg import encoder_diagnostic, extract_thumbnail, make_proxy
 from .montage import service as montage_service
@@ -40,6 +41,7 @@ from .pipeline import (
     build_shot_thumbnails,
     export_segments,
     mark_duplicates,
+    run_all,
     scan,
 )
 
@@ -89,7 +91,8 @@ class Job:
 
 @dataclass
 class State:
-    root: Path
+    # None tant qu'aucun projet n'est ouvert : l'interface affiche l'accueil.
+    root: Path | None
     job: Job = field(default_factory=Job)
     lock: threading.Lock = field(default_factory=threading.Lock)
     # Un verrou par rush : deux onglets qui demandent le meme proxy ne doivent
@@ -106,6 +109,8 @@ class State:
     last_render: Path | None = None
 
     def db(self) -> Db:
+        if self.root is None:
+            raise HTTPException(409, "aucun projet ouvert")
         return open_project(self.root)
 
     def proxy_lock(self, rush_id: int) -> threading.Lock:
@@ -229,8 +234,10 @@ def _ranged_file(path: Path, request: Request) -> Response:
 # ---------------------------------------------------------------------------
 
 
-def create_app(root: Path) -> FastAPI:
-    state = State(root=Path(root).expanduser().resolve())
+def create_app(root: Path | None = None) -> FastAPI:
+    state = State(root=Path(root).expanduser().resolve() if root else None)
+    if state.root is not None:
+        projects.remember(state.root)
     app = FastAPI(title="RushCut", docs_url=None, redoc_url=None)
 
     # -- taches longues ----------------------------------------------------
@@ -254,6 +261,116 @@ def create_app(root: Path) -> FastAPI:
             raise HTTPException(409, "une tache est deja en cours")
         state.job = Job(stage=stage, running=True, label="demarrage")
         threading.Thread(target=worker, daemon=True).start()
+
+    # -- projets (accueil) -------------------------------------------------
+    def _open(path: Path) -> None:
+        if state.job.running:
+            raise HTTPException(409, "un traitement est en cours : attendez la fin")
+        if not path.is_dir():
+            raise HTTPException(404, f"dossier introuvable : {path}")
+        state.root = path.resolve()
+        state.variants = []
+        state.last_render = None
+        state.job = Job()
+        projects.remember(state.root)
+
+    @app.get("/api/projects")
+    def list_projects() -> dict[str, Any]:
+        return {
+            "current": str(state.root) if state.root else None,
+            "recents": projects.recents(),
+            "library": str(projects.default_library()),
+        }
+
+    @app.get("/api/projects/cover")
+    def project_cover(path: str) -> Response:
+        """Vignette d'un projet récent — uniquement dans ses `.rushcut/thumbs`."""
+        allowed = {d["path"] for d in projects.recents()}
+        if path not in allowed:
+            raise HTTPException(404, "projet inconnu")
+        cover = projects._cover(Path(path))
+        if not cover:
+            raise HTTPException(404, "pas de vignette")
+        return FileResponse(cover, media_type="image/jpeg")
+
+    @app.get("/api/projects/sources")
+    def import_sources() -> list[dict[str, Any]]:
+        """Cartes SD et caméras branchées (dossier DCIM)."""
+        return projects.detect_sources()
+
+    @app.post("/api/projects/open")
+    async def open_folder(request: Request) -> dict[str, Any]:
+        body = await request.json()
+        _open(Path(str(body.get("path") or "")))
+        return {"current": str(state.root)}
+
+    @app.post("/api/projects/close")
+    def close_project() -> dict[str, Any]:
+        if state.job.running:
+            raise HTTPException(409, "un traitement est en cours : attendez la fin")
+        state.root = None
+        state.variants = []
+        return {"current": None}
+
+    @app.post("/api/projects/forget")
+    async def forget_project(request: Request) -> dict[str, Any]:
+        body = await request.json()
+        projects.forget(Path(str(body.get("path") or "")))
+        return {"ok": True}
+
+    @app.post("/api/dialog/folder")
+    async def dialog_folder(request: Request) -> dict[str, Any]:
+        """Fenêtre native de choix de dossier, sur ce même ordinateur."""
+        body = await request.json() if await request.body() else {}
+        import asyncio
+
+        path = await asyncio.to_thread(
+            projects.pick_folder,
+            str(body.get("title") or "Choisissez un dossier"),
+            body.get("initial"),
+        )
+        return {"path": path}
+
+    @app.post("/api/projects/import")
+    async def import_project(request: Request) -> dict[str, Any]:
+        """Copie les rushs des sources dans un nouveau projet, l'ouvre, et
+        enchaîne le tri automatique — tout en une seule tâche suivie."""
+        body = await request.json()
+        sources = [Path(s) for s in body.get("sources") or [] if s]
+        name = str(body.get("name") or "").strip()
+        if not sources or not all(s.is_dir() for s in sources):
+            raise HTTPException(400, "choisissez au moins un dossier source existant")
+        if not name:
+            raise HTTPException(400, "donnez un nom au projet (ex. « Marrakech »)")
+        safe = "".join(c for c in name if c not in '<>:"/\\|?*').strip(" .")
+        dest = Path(str(body.get("dest") or "")) if body.get("dest") else (
+            projects.default_library() / safe
+        )
+        if state.job.running:
+            raise HTTPException(409, "une tâche est déjà en cours")
+
+        def progress(label: str, done: int, total: int) -> None:
+            state.job.label, state.job.done, state.job.total = label, done, total
+
+        def worker() -> None:
+            try:
+                res = projects.import_media(sources, dest, progress=progress)
+                state.root = dest.resolve()
+                state.variants = []
+                projects.remember(state.root)
+                state.job.stage = "tri"
+                progress(f"{res.copied} fichiers copiés — tri en cours", 0, 1)
+                with state.db() as db:
+                    run_all(db, with_proxies=False, progress=progress)
+            except Exception as exc:  # noqa: BLE001
+                state.job.error = str(exc)
+            finally:
+                state.job.running = False
+                state.job.finished = True
+
+        state.job = Job(stage="import", running=True, label="préparation")
+        threading.Thread(target=worker, daemon=True).start()
+        return {"dest": str(dest), "job": state.job.as_dict()}
 
     # -- projet ------------------------------------------------------------
     @app.get("/api/project")
@@ -654,6 +771,8 @@ def create_app(root: Path) -> FastAPI:
 
     @app.get("/api/montage/outputs")
     def montage_outputs() -> list[dict[str, Any]]:
+        if state.root is None:
+            return []
         folder = state.root / ".rushcut" / "montages"
         if not folder.is_dir():
             return []
@@ -674,6 +793,8 @@ def create_app(root: Path) -> FastAPI:
         # est servi, sinon l'API deviendrait un lecteur de disque.
         if "/" in name or "\\" in name or ".." in name:
             raise HTTPException(400, "nom de fichier invalide")
+        if state.root is None:
+            raise HTTPException(404, "aucun projet ouvert")
         path = state.root / ".rushcut" / "montages" / name
         return _ranged_file(path, request)
 
