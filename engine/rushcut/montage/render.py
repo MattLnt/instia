@@ -58,7 +58,9 @@ SUBTITLE_FONT_CANDIDATES = (
 TITLE_COLOR = "0xF3EEE6"   # ivoire : plus doux qu'un blanc pur sur une image étalonnée
 
 # Réglages d'encodage par niveau de qualité (libx264).
-X264_PRESETS = {"rapide": "veryfast", "best": "slow"}
+# « apercu » : rendu basse définition pour comparer les variantes dans
+# l'application — juste assez fin pour juger rythme, cadrage et couleur.
+X264_PRESETS = {"apercu": "ultrafast", "rapide": "veryfast", "best": "slow"}
 
 
 @dataclass
@@ -467,7 +469,7 @@ def build_command(
     if enc == "libx264":
         opts = [
             "-preset", X264_PRESETS.get(quality, "veryfast"),
-            "-crf", "18",
+            "-crf", "24" if quality == "apercu" else "18",
             "-profile:v", "high",
             "-x264-params", "aq-mode=3",  # protege les aplats sombres et les ciels
         ]
@@ -486,7 +488,8 @@ def build_command(
     ]
     cmd += ["-r", f"{edl.fps:g}"]
     if music_index is not None:
-        cmd += ["-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2"]
+        bitrate = "128k" if quality == "apercu" else "320k"
+        cmd += ["-c:a", "aac", "-b:a", bitrate, "-ar", "48000", "-ac", "2"]
     else:
         cmd += ["-an"]
     cmd += ["-movflags", "+faststart", str(out)]

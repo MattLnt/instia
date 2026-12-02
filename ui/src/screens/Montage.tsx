@@ -32,6 +32,10 @@ export function Montage({ job }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<{ name: string; sizeBytes: number }[]>([]);
+  // Aperçus basse définition des variantes, par numéro de variante.
+  const [previews, setPreviews] = useState<Record<number, { name: string; ready: boolean }>>({});
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const jobRunning = job?.running ?? false;
 
   useEffect(() => {
     void api.montageOptions().then(setOpts).catch((e) => setError(e.message));
@@ -60,6 +64,8 @@ export function Montage({ job }: Props) {
         titles,
         only_approved: onlyApproved,
       });
+      setPreviews({});
+      setPreviewError(null);
       setVariants(res.variants);
       setDirectorUsed(res.director);
       setPicked(0);
@@ -81,6 +87,31 @@ export function Montage({ job }: Props) {
   }
 
   const current = variants[picked];
+
+  // L'aperçu de la variante choisie se prépare tout seul. S'il est déjà en
+  // cours de fabrication, on redemande à la fin de la tâche : le serveur
+  // répond alors « prêt ».
+  useEffect(() => {
+    if (!variants[picked] || jobRunning) return;
+    const p = previews[picked];
+    if (p?.ready) return;
+    if (p && job?.stage === "apercu" && job.error) {
+      setPreviewError(job.error);
+      return;
+    }
+    let alive = true;
+    api
+      .montagePreview(picked)
+      .then((r) => alive && setPreviews((m) => ({ ...m, [picked]: r })))
+      .catch((e) => alive && setPreviewError((e as Error).message));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked, variants, jobRunning]);
+
+  const preview = current ? previews[picked] : undefined;
+  const previewing = jobRunning && job?.stage === "apercu";
   const rendering = (job?.running && job.stage === "montage") ?? false;
 
   if (!opts) {
@@ -266,7 +297,28 @@ export function Montage({ job }: Props) {
             placeItems: "center",
           }}
         >
-          {outputs[0] ? (
+          {current ? (
+            preview?.ready ? (
+              <video
+                key={preview.name}
+                src={api.montagePreviewUrl(preview.name)}
+                controls
+                autoPlay
+                style={{ width: "100%", height: "100%", objectFit: "contain" }}
+              />
+            ) : (
+              <span style={{ color: C.muted, fontSize: 12, padding: 20, textAlign: "center", lineHeight: 1.6, whiteSpace: "pre-line" }}>
+                {previewError
+                  ? `Aperçu impossible : ${previewError}`
+                  : previewing
+                    ? `Préparation de l'aperçu de la ${current.name.toLowerCase()}…
+${job?.label ?? ""}`
+                    : jobRunning
+                      ? "Aperçu dès que la tâche en cours sera finie."
+                      : "Préparation de l'aperçu…"}
+              </span>
+            )
+          ) : outputs[0] ? (
             <video
               key={outputs[0].name}
               src={api.montageVideoUrl(outputs[0].name)}
@@ -297,6 +349,13 @@ export function Montage({ job }: Props) {
             ? "Encodage en cours…"
             : `Exporter MP4 ${fmt === "9:16" ? "1080×1920" : fmt}`}
         </button>
+
+        {current && (
+          <span style={{ width: 280, fontSize: 11, color: C.muted, lineHeight: 1.5 }}>
+            Aperçu de la {current.name.toLowerCase()} en basse définition — cliquez
+            une autre variante pour la voir. L'export est en pleine qualité.
+          </span>
+        )}
 
         {outputs.length > 0 && (
           <div style={{ width: 280, display: "flex", flexDirection: "column", gap: 4 }}>
@@ -380,7 +439,10 @@ export function Montage({ job }: Props) {
                   <button
                     key={v.index}
                     type="button"
-                    onClick={() => setPicked(v.index)}
+                    onClick={() => {
+                      setPreviewError(null);
+                      setPicked(v.index);
+                    }}
                     style={{
                       flexGrow: 1,
                       display: "flex",

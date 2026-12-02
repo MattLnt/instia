@@ -222,6 +222,9 @@ export const api = {
       "/api/montage/outputs",
     ),
   montageVideoUrl: (name: string) => `/api/montage/video/${encodeURIComponent(name)}`,
+  montagePreview: (index: number) =>
+    post("/api/montage/preview", { index }) as Promise<{ name: string; ready: boolean }>,
+  montagePreviewUrl: (name: string) => `/api/montage/preview/${encodeURIComponent(name)}`,
   thumbUrl: (id: number) => `/api/thumb/${id}`,
   shotThumbUrl: (id: number) => `/api/shot-thumb/${id}`,
   mediaUrl: (id: number) => `/api/media/${id}`,

@@ -105,6 +105,9 @@ class State:
     thumb_slots: threading.Semaphore = field(
         default_factory=lambda: threading.Semaphore(3)
     )
+    # Nom de fichier de l'aperçu de chaque variante, figé à sa création :
+    # la préparation complète ensuite le plan (cadrage), son empreinte change.
+    preview_names: list[str] = field(default_factory=list)
     # Les propositions de montage en cours : du texte, jamais de video.
     variants: list = field(default_factory=list)
     last_render: Path | None = None
@@ -739,6 +742,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(400, str(exc)) from exc
 
         state.variants = [edl for edl, _ in made]
+        state.preview_names = [montage_service.preview_name(edl) for edl in state.variants]
         return {
             "director": made[0][1] if made else "",
             "variants": [
@@ -781,6 +785,41 @@ def create_app(root: Path | None = None) -> FastAPI:
 
         run_job("montage", job)
         return state.job.as_dict()
+
+    @app.post("/api/montage/preview")
+    async def montage_preview(request: Request) -> dict[str, Any]:
+        """Aperçu basse définition d'une variante, pour la regarder avant de
+        l'exporter. Immédiat s'il existe déjà, sinon tâche « apercu »."""
+        body = await request.json()
+        index = int(body.get("index", 0))
+        if not 0 <= index < len(state.variants):
+            raise HTTPException(400, "variante inconnue : régénérez les variantes")
+        edl = state.variants[index]
+        name = state.preview_names[index]
+        with state.db() as db:
+            ready = (montage_service.preview_dir(db) / name).is_file()
+        if ready:
+            return {"name": name, "ready": True}
+
+        def job(db: Db, progress) -> None:
+            result = montage_service.render_preview(db, edl, name=name, progress=progress)
+            if not result.ok:
+                raise RuntimeError(result.error or "l'aperçu a échoué")
+            progress(f"aperçu prêt — variante {chr(65 + index)}", 1, 1)
+
+        run_job("apercu", job)
+        return {"name": name, "ready": False}
+
+    @app.get("/api/montage/preview/{name}")
+    def montage_preview_file(name: str, request: Request):
+        if "/" in name or "\\" in name or ".." in name or not name.startswith("apercu-"):
+            raise HTTPException(400, "nom de fichier invalide")
+        if state.root is None:
+            raise HTTPException(404, "aucun projet ouvert")
+        path = state.root / ".rushcut" / "apercus" / name
+        if not path.is_file():
+            raise HTTPException(404, "aperçu pas encore prêt")
+        return _ranged_file(path, request)
 
     @app.get("/api/montage/outputs")
     def montage_outputs() -> list[dict[str, Any]]:

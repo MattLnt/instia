@@ -262,6 +262,59 @@ def render_edl(
     return result
 
 
+PREVIEW_WIDTH = 540
+
+
+def preview_name(edl: Edl) -> str:
+    """Nom de fichier stable d'un aperçu : même montage, même fichier."""
+    import hashlib
+
+    key = json.dumps(edl.to_dict(), sort_keys=True, ensure_ascii=False)
+    return f"apercu-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}.mp4"
+
+
+def preview_dir(db: Db) -> Path:
+    return db.project.rushcut_dir / "apercus"
+
+
+def render_preview(
+    db: Db, edl: Edl, *, name: str | None = None, progress: Progress = _noop
+) -> RenderResult:
+    """Aperçu rapide d'une variante, en 540 px de large.
+
+    Même chaîne que l'export (cadrage, couleur, finitions, musique) : ce qu'on
+    voit est ce qu'on exportera, en moins fin. Le cadrage et les LUTs calculés
+    ici sont mis en cache et resservent à l'export. Un aperçu déjà fait est
+    réutilisé tel quel.
+    """
+    from dataclasses import replace
+
+    folder = preview_dir(db)
+    target = folder / (name or preview_name(edl))
+    if target.is_file():
+        return RenderResult(target, True, edl.duration_s, "")
+    folder.mkdir(parents=True, exist_ok=True)
+    # On ne garde que les derniers aperçus : ce sont des fichiers jetables.
+    for old in sorted(folder.glob("apercu-*.mp4"), key=lambda p: -p.stat().st_mtime)[11:]:
+        old.unlink(missing_ok=True)
+
+    w = PREVIEW_WIDTH if edl.width > PREVIEW_WIDTH else edl.width
+    h = int(round(edl.height * w / edl.width / 2)) * 2
+    small = replace(edl, width=w, height=h)
+    prepared = prepare(
+        edl, db.project.root, db.project.rushcut_dir / "cache",
+        project_luts=db.project.rushcut_dir / "luts", progress=progress,
+    )
+    progress("aperçu", 0, 1)
+    partial = target.with_name(target.stem + ".part.mp4")
+    result = render(small, db.project.root, partial, luts=prepared.luts, quality="apercu")
+    if result.ok:
+        partial.replace(target)
+        return RenderResult(target, True, result.duration_s, result.command)
+    partial.unlink(missing_ok=True)
+    return result
+
+
 def _slug(name: str) -> str:
     keep = "".join(c if c.isalnum() or c in "-_" else "-" for c in name)
     return keep.strip("-").lower() or "montage"

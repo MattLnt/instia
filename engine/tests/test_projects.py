@@ -90,3 +90,32 @@ def test_ouvrir_un_dossier_lance_le_tri(tmp_path):
     # Deuxième ouverture : rien de nouveau, pas de nouveau tri.
     c.post("/api/projects/close")
     assert c.post("/api/projects/open", json={"path": str(folder)}).json()["sorting"] is False
+
+
+@pytest.mark.ffmpeg
+def test_apercu_des_variantes(tmp_path):
+    """Chaque variante se prévisualise : rendu basse définition, puis immédiat."""
+    from rushcut.testmedia import make_project
+
+    root = make_project(tmp_path / "proj")
+    c = TestClient(create_app(None))
+    c.post("/api/projects/open", json={"path": str(root)})
+
+    def wait():
+        for _ in range(600):
+            job = c.get("/api/job").json()
+            if job["finished"]:
+                return job
+            time.sleep(0.2)
+        raise AssertionError("tâche trop longue")
+
+    assert not wait()["error"]
+    v = c.post("/api/montage/variants", json={"count": 2, "duration_s": 10, "fmt": "9:16"})
+    assert v.status_code == 200, v.text
+    first = c.post("/api/montage/preview", json={"index": 0}).json()
+    assert first["ready"] is False
+    assert not wait()["error"]
+    again = c.post("/api/montage/preview", json={"index": 0}).json()
+    assert again == {"name": first["name"], "ready": True}
+    assert c.get(f"/api/montage/preview/{first['name']}").status_code == 200
+    assert c.get("/api/montage/preview/..%5Cindex.db").status_code in (400, 404)
