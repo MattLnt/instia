@@ -33,6 +33,31 @@ def _noop(_label: str, _done: int, _total: int) -> None:
 # Etape 1 : indexation
 
 
+def video_files(root: Path) -> list[Path]:
+    """Les vidéos d'un dossier de projet (hors miniatures caméra et `.rushcut`)."""
+    return [
+        p
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+        and p.suffix.lower() in VIDEO_EXTENSIONS
+        and p.suffix.lower() not in SIDECAR_EXTENSIONS
+        and ".rushcut" not in p.parts
+    ]
+
+
+def needs_sort(db: Db) -> bool:
+    """Vrai s'il reste des vidéos jamais indexées ou pas encore analysées.
+
+    Sert à l'ouverture d'un dossier : on lance le tri tout seul au lieu
+    d'afficher une bibliothèque vide.
+    """
+    root = db.project.root
+    known = {r["rel_path"] for r in db.rushes()}
+    if any(str(p.relative_to(root)) not in known for p in video_files(root)):
+        return True
+    return any(r["status"] == "pending" for r in db.rushes())
+
+
 def scan(db: Db, *, progress: Progress = _noop) -> int:
     """Indexe les fichiers video du dossier et lit leurs metadonnees.
 
@@ -41,14 +66,7 @@ def scan(db: Db, *, progress: Progress = _noop) -> int:
     """
     settings = db.settings()
     root = db.project.root
-    files = [
-        p
-        for p in sorted(root.rglob("*"))
-        if p.is_file()
-        and p.suffix.lower() in VIDEO_EXTENSIONS
-        and p.suffix.lower() not in SIDECAR_EXTENSIONS
-        and ".rushcut" not in p.parts
-    ]
+    files = video_files(root)
 
     run = db.start_run("scan", len(files), settings)
     done = errors = 0

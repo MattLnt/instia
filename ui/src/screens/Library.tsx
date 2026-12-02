@@ -9,6 +9,7 @@ import {
   api,
   fmtDuration,
   fmtTimecode,
+  type Job,
   type Project,
   type Rush,
   type RushDetail,
@@ -16,7 +17,7 @@ import {
 import { Grid, List, Play, Search } from "../components/Icons";
 import { C, MONO, S, pill, scoreColor } from "../theme";
 
-type Props = { project: Project | null; version: number };
+type Props = { project: Project | null; version: number; job: Job | null };
 
 const STATUS = [
   { key: "all", label: "Tous", dot: "transparent" },
@@ -27,7 +28,7 @@ const STATUS = [
 
 type StatusKey = (typeof STATUS)[number]["key"];
 
-export function Library({ project, version }: Props) {
+export function Library({ project, version, job }: Props) {
   const [rushes, setRushes] = useState<Rush[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState<RushDetail | null>(null);
@@ -44,6 +45,14 @@ export function Library({ project, version }: Props) {
   useEffect(() => {
     void api.rushes().then(setRushes);
   }, [version]);
+
+  // Pendant le tri, les rushs apparaissent au fur et à mesure.
+  const sorting = job?.running ?? false;
+  useEffect(() => {
+    if (!sorting) return;
+    const t = window.setInterval(() => void api.rushes().then(setRushes), 3000);
+    return () => window.clearInterval(t);
+  }, [sorting]);
 
   useEffect(() => {
     if (selected == null) {
@@ -377,7 +386,11 @@ export function Library({ project, version }: Props) {
 
         <div style={{ flexGrow: 1, overflowY: "auto", padding: "14px 16px" }}>
           {filtered.length === 0 ? (
-            <Empty />
+            <Empty
+              total={rushes.length}
+              sorting={sorting}
+              onSort={() => void api.run("all").catch(() => undefined)}
+            />
           ) : view === "grid" ? (
             <div
               style={{
@@ -845,19 +858,47 @@ function RushList({
   );
 }
 
-function Empty() {
+function Empty({
+  total,
+  sorting,
+  onSort,
+}: {
+  total: number;
+  sorting: boolean;
+  onSort: () => void;
+}) {
+  let text = "Aucun rush ne correspond à ces filtres.";
+  if (total === 0 && sorting) text = "Tri en cours : les rushs vont apparaître ici…";
+  else if (total === 0) text = "Aucun rush trié dans ce dossier pour l'instant.";
   return (
     <div
       style={{
         height: "100%",
         display: "flex",
+        flexDirection: "column",
+        gap: 14,
         alignItems: "center",
         justifyContent: "center",
         color: C.muted,
         fontSize: 13,
       }}
     >
-      Aucun rush ne correspond à ces filtres.
+      {text}
+      {total === 0 && !sorting && (
+        <button
+          onClick={onSort}
+          style={{
+            padding: "8px 16px",
+            borderRadius: 8,
+            border: `1px solid ${C.border}`,
+            background: "transparent",
+            color: "inherit",
+            cursor: "pointer",
+          }}
+        >
+          Lancer le tri
+        </button>
+      )}
     </div>
   );
 }

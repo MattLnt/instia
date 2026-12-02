@@ -41,6 +41,7 @@ from .pipeline import (
     build_shot_thumbnails,
     export_segments,
     mark_duplicates,
+    needs_sort,
     run_all,
     scan,
 )
@@ -302,7 +303,13 @@ def create_app(root: Path | None = None) -> FastAPI:
     async def open_folder(request: Request) -> dict[str, Any]:
         body = await request.json()
         _open(Path(str(body.get("path") or "")))
-        return {"current": str(state.root)}
+        # Nouvelles vidéos (ou dossier jamais trié) : on lance le tri tout de
+        # suite, sinon la bibliothèque resterait vide.
+        with state.db() as db:
+            sorting = needs_sort(db)
+        if sorting:
+            run_job("tri", _sort_all)
+        return {"current": str(state.root), "sorting": sorting}
 
     @app.post("/api/projects/close")
     def close_project() -> dict[str, Any]:
@@ -640,6 +647,12 @@ def create_app(root: Path | None = None) -> FastAPI:
         return _ranged_file(dest, request)
 
     # -- traitements -------------------------------------------------------
+    def _sort_all(db, p) -> None:
+        scan(db, progress=p)
+        analyze(db, progress=p)
+        mark_duplicates(db, progress=p)
+        build_shot_thumbnails(db, progress=p)
+
     @app.post("/api/run/{stage}")
     def post_run(stage: str, force: bool = False, limit: int | None = None):
         stages = {

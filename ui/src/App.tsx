@@ -250,7 +250,7 @@ export default function App() {
             }}
           />
         )}
-        {project && tab === "biblio" && <Library project={project} version={version} />}
+        {project && tab === "biblio" && <Library project={project} version={version} job={job} />}
         {project && tab === "tri" && (
           <Sort
             project={project}

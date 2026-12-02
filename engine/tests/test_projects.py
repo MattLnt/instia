@@ -12,13 +12,6 @@ from rushcut import projects
 from rushcut.server import create_app
 
 
-@pytest.fixture(autouse=True)
-def isolated_store(tmp_path, monkeypatch):
-    """Chaque test a sa propre liste de projets récents et sa bibliothèque."""
-    monkeypatch.setattr(projects, "STORE", tmp_path / "projets.json")
-    monkeypatch.setattr(projects, "default_library", lambda: tmp_path / "bibliotheque")
-
-
 def test_sans_projet_accueil():
     c = TestClient(create_app(None))
     assert c.get("/api/project").status_code == 409
@@ -74,3 +67,26 @@ def test_import_complet_ouvre_et_trie(tmp_path):
     project = c.get("/api/project").json()
     assert project["name"] == "Essai" and project["counts"]["rushes"] == 1
     assert Path(project["root"]).parent == tmp_path / "bibliotheque"
+
+
+@pytest.mark.ffmpeg
+def test_ouvrir_un_dossier_lance_le_tri(tmp_path):
+    """Ouvrir un dossier jamais trié lance le tri : la bibliothèque se remplit."""
+    from rushcut.testmedia import DEFAULT_SET, make_rush
+
+    folder = tmp_path / "Maroc"
+    make_rush(folder / "souk.mp4", DEFAULT_SET[1])
+    c = TestClient(create_app(None))
+    res = c.post("/api/projects/open", json={"path": str(folder)}).json()
+    assert res["sorting"] is True
+    for _ in range(200):
+        job = c.get("/api/job").json()
+        if job["finished"]:
+            break
+        time.sleep(0.2)
+    assert not job["error"], job["error"]
+    rushes = c.get("/api/rushes").json()
+    assert len(rushes) == 1 and rushes[0]["status"] == "analyzed"
+    # Deuxième ouverture : rien de nouveau, pas de nouveau tri.
+    c.post("/api/projects/close")
+    assert c.post("/api/projects/open", json={"path": str(folder)}).json()["sorting"] is False
