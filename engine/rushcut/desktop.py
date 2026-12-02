@@ -26,6 +26,7 @@ from pathlib import Path
 LOG = Path.home() / ".rushcut" / "rushcut.log"
 ICON = Path(__file__).resolve().parents[1] / "assets" / "rushcut.ico"
 APP_ID = "RushCut.Montage.1"
+UI_INDEX = Path(__file__).resolve().parents[2] / "ui" / "dist" / "index.html"
 
 
 def _redirect_output() -> None:
@@ -123,6 +124,11 @@ def run(root: Path | None = None, port: int = 8756) -> None:
             break
     if url is None:
         raise RuntimeError("aucun port libre entre 8756 et 8765")
+
+    # Adresse propre à chaque version de l'interface : une fenêtre qui aurait
+    # gardé une ancienne page en cache charge forcément la nouvelle.
+    built = UI_INDEX.stat().st_mtime_ns if UI_INDEX.is_file() else 0
+    url = f"{url}/?v={built}"
 
     window = webview.create_window(
         "RushCut", url, width=1440, height=900, min_size=(1100, 700),

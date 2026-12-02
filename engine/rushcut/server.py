@@ -851,6 +851,20 @@ def create_app(root: Path | None = None) -> FastAPI:
         return _ranged_file(path, request)
 
     # -- interface ---------------------------------------------------------
+    @app.middleware("http")
+    async def no_stale_ui(request: Request, call_next):
+        """La fenêtre de l'application garde un cache entre deux lancements :
+        sans consigne, elle resservait une ancienne interface après une mise à
+        jour. La page est donc toujours revalidée ; les fichiers `assets/`,
+        dont le nom change à chaque version, peuvent rester en cache."""
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/assets/"):
+            response.headers["cache-control"] = "public, max-age=31536000, immutable"
+        elif not path.startswith("/api/"):
+            response.headers["cache-control"] = "no-cache"
+        return response
+
     ui_dist = Path(__file__).resolve().parent.parent.parent / "ui" / "dist"
     if ui_dist.is_dir():
         app.mount("/", StaticFiles(directory=ui_dist, html=True), name="ui")

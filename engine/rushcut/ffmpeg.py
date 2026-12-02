@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -177,10 +178,16 @@ def probe(path: Path) -> dict:
         "-show_streams",
         str(path),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
-    if res.returncode != 0:
-        raise RuntimeError(f"ffprobe a echoue sur {path.name} : {res.stderr.strip()}")
-    return json.loads(res.stdout)
+    # Une lecture peut échouer ponctuellement (fichier encore ouvert par une
+    # copie, disque qui se réveille) : on réessaie avant de déclarer le rush
+    # illisible.
+    for attempt in range(3):
+        res = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        if res.returncode == 0 and res.stdout.strip():
+            return json.loads(res.stdout)
+        time.sleep(0.5 * (attempt + 1))
+    detail = res.stderr.strip() or f"code {res.returncode}"
+    raise RuntimeError(f"ffprobe a echoue sur {path.name} : {detail}")
 
 
 # ---------------------------------------------------------------------------

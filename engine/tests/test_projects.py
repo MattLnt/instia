@@ -28,6 +28,11 @@ def test_ouvrir_et_recents(tmp_path):
     assert c.get("/api/project").json()["name"] == "Lisbonne"
     rec = c.get("/api/projects").json()["recents"]
     assert rec[0]["name"] == "Lisbonne" and rec[0]["videos"] == 1
+    # L'ouverture a lancé le tri du faux fichier : on attend sa fin.
+    for _ in range(100):
+        if not c.get("/api/job").json()["running"]:
+            break
+        time.sleep(0.2)
     assert c.post("/api/projects/close").json()["current"] is None
     assert c.post("/api/projects/open", json={"path": str(tmp_path / "absent")}).status_code == 404
     c.post("/api/projects/forget", json={"path": str(folder)})
@@ -119,3 +124,12 @@ def test_apercu_des_variantes(tmp_path):
     assert again == {"name": first["name"], "ready": True}
     assert c.get(f"/api/montage/preview/{first['name']}").status_code == 200
     assert c.get("/api/montage/preview/..%5Cindex.db").status_code in (400, 404)
+
+
+def test_interface_jamais_perimee():
+    """La page de l'interface est toujours revalidée (pas de vieille version)."""
+    c = TestClient(create_app(None))
+    r = c.get("/")
+    if r.status_code == 200:
+        assert r.headers["cache-control"] == "no-cache"
+    assert "cache-control" not in c.get("/api/projects").headers
